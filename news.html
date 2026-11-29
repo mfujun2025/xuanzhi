@@ -135,10 +135,11 @@
   <script src="assets/js/cart.js"></script>
   <script src="assets/js/app.js"></script>
   <script src="assets/js/news.js"></script>
+  <script src="assets/js/articles-data.js"></script>
   <script>
   (function () {
     var qsa = XZApp.qsa, esc = XZApp.esc;
-    var articles = XZ_NEWS.articles;
+    var articles = XZ_NEWS.articles.concat(window.XZ_LONG_ARTICLES || []);
     var currentCat = 'all';
 
     // 分类
@@ -192,18 +193,50 @@
       }).join('');
     }
 
+    // 把内容块渲染为 HTML（兼容旧文章的字符串格式与新文章的结构化块）
+    function renderBlocks(content) {
+      return content.map(function (b) {
+        // 旧格式：'## ' 前缀 → h3，其余 → p
+        if (typeof b === 'string') {
+          if (b.indexOf('## ') === 0) return '<h3>' + esc(b.slice(3)) + '</h3>';
+          return '<p>' + esc(b) + '</p>';
+        }
+        // 新格式：结构化块（内容已由生成脚本做过安全转义）
+        if (b.t === 'h2') return '<h2>' + b.v + '</h2>';
+        if (b.t === 'h3') return '<h3>' + b.v + '</h3>';
+        if (b.t === 'p') return '<p>' + b.v + '</p>';
+        if (b.t === 'ul') return '<ul>' + b.v.map(function (li) { return '<li>' + li + '</li>'; }).join('') + '</ul>';
+        if (b.t === 'table') {
+          if (!b.v.length) return '';
+          var thead = '<thead><tr>' + b.v[0].map(function (c) { return '<th>' + c + '</th>'; }).join('') + '</tr></thead>';
+          var tbody = '<tbody>' + b.v.slice(1).map(function (row) {
+            return '<tr>' + row.map(function (c) { return '<td>' + c + '</td>'; }).join('') + '</tr>';
+          }).join('') + '</tbody>';
+          return '<div class="table-wrap"><table>' + thead + tbody + '</table></div>';
+        }
+        return '';
+      }).join('');
+    }
+
     // 渲染详情页
     function renderDetail(a) {
       document.title = a.title + ' | 宣纸.中国';
+      // 动态设置 Meta 描述与关键词，利于 SEO
+      var desc = a.meta || a.excerpt || '';
+      var descEl = document.querySelector('meta[name="description"]');
+      if (descEl && desc) descEl.setAttribute('content', desc);
+      if (a.keywords) {
+        var kwEl = document.querySelector('meta[name="keywords"]');
+        if (kwEl) kwEl.setAttribute('content', a.keywords);
+        else {
+          var k = document.createElement('meta'); k.name = 'keywords'; k.content = a.keywords;
+          document.head.appendChild(k);
+        }
+      }
       // 隐藏列表头部（避免重复 h1）
       var secHead = document.querySelector('.sec-head');
       if (secHead) secHead.style.display = 'none';
-      var contentHTML = a.content.map(function (p) {
-        if (p.startsWith('## ')) {
-          return '<h3>' + esc(p.slice(3)) + '</h3>';
-        }
-        return '<p>' + esc(p) + '</p>';
-      }).join('');
+      var contentHTML = renderBlocks(a.content);
 
       document.querySelector('.news-layout').innerHTML =
         '<article class="news-detail">' +
@@ -217,7 +250,7 @@
           '<div class="news-detail__content">' + contentHTML + '</div>' +
         '</article>';
 
-      // 添加结构化数据
+      // 添加结构化数据（NewsArticle + BreadcrumbList）
       var script = document.createElement('script');
       script.type = 'application/ld+json';
       script.textContent = JSON.stringify({
@@ -225,10 +258,23 @@
         '@type': 'NewsArticle',
         'headline': a.title,
         'datePublished': a.date,
-        'description': a.excerpt,
+        'description': desc,
+        'keywords': a.keywords || '',
         'image': a.img
       });
       document.head.appendChild(script);
+      var bc = document.createElement('script');
+      bc.type = 'application/ld+json';
+      bc.textContent = JSON.stringify({
+        '@context': 'https://schema.org',
+        '@type': 'BreadcrumbList',
+        'itemListElement': [
+          {'@type': 'ListItem', 'position': 1, 'name': '首页', 'item': 'https://宣纸.中国/index.html'},
+          {'@type': 'ListItem', 'position': 2, 'name': '新闻中心', 'item': 'https://宣纸.中国/news.html'},
+          {'@type': 'ListItem', 'position': 3, 'name': a.title}
+        ]
+      });
+      document.head.appendChild(bc);
     }
 
     renderFeature();
